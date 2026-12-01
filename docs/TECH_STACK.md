@@ -14,8 +14,8 @@
 | Technology | Version | Used for |
 | --- | --- | --- |
 | Express | 4.x | HTTP API and middleware |
-| Prisma Client | 6.x | PostgreSQL access and schema |
-| PostgreSQL | 18.x | Persistent lead, chat, outreach, and job storage |
+| `mongodb` driver | 6.x | MongoDB access (all queries in `src/db/`) |
+| MongoDB Atlas | hosted | Persistent lead, chat, outreach, and job storage |
 | `@openai/agents` | 0.21.x | LeadGun Assistant and tool calling |
 | OpenAI Node SDK | 7.x | Query rewriting and reply drafting |
 | OpenAI-compatible Chat API | `gpt-4o-mini` by default | Lead classification, query rewriting, drafts |
@@ -46,13 +46,12 @@
 
 | Store | Purpose |
 | --- | --- |
-| PostgreSQL | Primary application database |
-| Prisma schema | `prisma/schema.prisma` |
+| MongoDB Atlas | Primary application database |
+| `src/db/indexes.js` | Collection indexes, applied on startup |
 | `data/*.json` | Scraper snapshots: posts, matched posts, leads, notified URLs |
-| `.pgdata/` | Local PostgreSQL cluster data directory |
 | Browser profile | Persistent Chrome cookies/sessions for logged-in sites |
 
-The PostgreSQL cluster uses port `5433` for this local setup. The database URL is configured through `DATABASE_URL`.
+The database is configured through `MONGODB_URI` (and optionally `MONGODB_DB`).
 
 ## AI Stack
 
@@ -91,10 +90,9 @@ The scraper depends on a valid logged-in Chrome session for reliable results. Lo
 | Tool | Purpose |
 | --- | --- |
 | `concurrently` | Run backend and UI together |
-| Prisma CLI | `db push`, schema validation, client generation |
 | `tsc --noEmit` | Frontend type checking |
 | `node --check` | Backend syntax verification |
-| `scripts/start-leadgun.sh` | Boot-time PostgreSQL + backend + UI startup |
+| `scripts/start-leadgun.sh` | Boot-time backend + UI startup |
 | User crontab `@reboot` | Automatic stack startup when the machine boots |
 
 ## Ports and URLs
@@ -104,14 +102,15 @@ The scraper depends on a valid logged-in Chrome session for reliable results. Lo
 | Next.js UI | `http://localhost:3001` |
 | Express API | `http://localhost:3000` |
 | Health check | `http://localhost:3000/health` |
-| PostgreSQL | `127.0.0.1:5433` |
+| MongoDB Atlas | `MONGODB_URI` |
 | Chrome CDP | `http://127.0.0.1:9222` |
 
 ## Environment Variables
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
+| `MONGODB_URI` | Yes | MongoDB Atlas connection string |
+| `MONGODB_DB` | No | Database name (default `leadgun`) |
 | `OPENAI_API_KEY` | Yes for AI | Agent, rewriting, classification, drafts |
 | `OPENAI_MODEL` | No | Override the default model |
 | `INGEST_URL` | Yes for DB ingestion | Scraper-to-backend ingestion endpoint |
@@ -120,5 +119,3 @@ The scraper depends on a valid logged-in Chrome session for reliable results. Lo
 | `CDP_URL` | No | Chrome debugging endpoint |
 | `CHROME_PATH` | No | Chrome executable path |
 | `CHROME_PROFILE_DIR` | No | Persistent browser profile |
-| `PGDATA` | No | PostgreSQL data directory |
-| `PGCTL` | No | PostgreSQL control binary |

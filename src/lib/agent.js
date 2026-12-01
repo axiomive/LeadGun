@@ -33,7 +33,7 @@ function summarizeLead(l) {
 
 const searchLeads = tool({
   name: "search_leads",
-  description: "Search stored leads in PostgreSQL with natural-language filters.",
+  description: "Search stored leads in the database with natural-language filters.",
   parameters: z.object({
     q: z.string().optional(),
     platform: z.string().optional(),
@@ -69,7 +69,7 @@ const getLeadDetails = tool({
 
 const getLeadStatistics = tool({
   name: "get_lead_statistics",
-  description: "Return aggregate lead metrics from PostgreSQL.",
+  description: "Return aggregate lead metrics from the database.",
   parameters: z.object({}),
   execute: async () => {
     const { total, today, week, uncontacted, saved, interested, replied, byPlatform, byStatus } = await getLeadStats();
@@ -189,7 +189,7 @@ const extractLeadEmails = tool({
 const runScrapeJobTool = tool({
   name: "run_scrape_job",
   description:
-    "Run the LeadGun scraper to collect new leads and ingest them into PostgreSQL. " +
+    "Run the LeadGun scraper to collect new leads and ingest them into the database. " +
     "Provide the user's request as `topic` (for example: 'remote software developer jobs'). " +
     "The tool converts the topic into optimized multi-word search phrases; never split a topic into single generic words.",
   parameters: z.object({

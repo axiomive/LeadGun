@@ -1,6 +1,6 @@
 # LeadGun
 
-LeadGun is a local-first lead-discovery dashboard for finding people and companies that need software work. It scans Reddit, X (Twitter), LinkedIn, and Upwork through a shared logged-in Chrome session, filters and scores posts, stores normalized leads in PostgreSQL, and presents them in a Next.js dashboard. Discord notifications are optional.
+LeadGun is a local-first lead-discovery dashboard for finding people and companies that need software work. It scans Reddit, X (Twitter), LinkedIn, and Upwork through a shared logged-in Chrome session, filters and scores posts, stores normalized leads in MongoDB Atlas, and presents them in a Next.js dashboard. Discord notifications are optional.
 
 ## Highlights
 
@@ -20,13 +20,13 @@ LeadGun is a local-first lead-discovery dashboard for finding people and compani
 | --- | --- |
 | UI | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | API | Node.js, Express 4, CommonJS |
-| Database | PostgreSQL 18, Prisma 6 |
+| Database | MongoDB Atlas, official `mongodb` Node.js driver 6 |
 | AI | OpenAI Agents SDK, OpenAI-compatible Chat Completions |
 | Scraping | Playwright over Chrome DevTools Protocol |
 | Scheduling | `node-cron` |
 | Notifications | Discord Bot REST API |
 
-The Next.js app is UI only. All business logic, APIs, AI tools, Prisma access, scrape jobs, ingestion, and notifications live in the Express backend.
+The Next.js app is UI only. All business logic, APIs, AI tools, database access, scrape jobs, ingestion, and notifications live in the Express backend.
 
 ## Repository Layout
 
@@ -37,7 +37,8 @@ LeadGun/
 │   ├── cli.js                 Standalone scraper entry point
 │   ├── config/                Sources, queries, thresholds, schedule
 │   ├── routes/                REST API routes
-│   ├── lib/                   Agent, OpenAI/Prisma clients, normalization
+│   ├── db/                    MongoDB connection, indexes, and all queries
+│   ├── lib/                   Agent, OpenAI client, normalization
 │   ├── jobs/                  Scrape orchestration and persistence
 │   ├── scraper/               Reddit, X, LinkedIn, Upwork scrapers
 │   ├── services/              Scoring, classification, freshness, Discord
@@ -48,8 +49,6 @@ LeadGun/
 │       ├── app/               Dashboard pages
 │       ├── components/        Shared UI components
 │       └── lib/               Chat session helpers
-├── prisma/
-│   └── schema.prisma          PostgreSQL models
 ├── scripts/
 │   └── start-leadgun.sh       Local stack launcher
 ├── data/                      Scraper JSON snapshots and scraper settings
@@ -63,7 +62,7 @@ LeadGun/
 - Node.js 24.x (recommended; a current Node LTS also works)
 - npm
 - Google Chrome or Chromium
-- PostgreSQL 18 (or an existing PostgreSQL instance)
+- A MongoDB Atlas cluster (or any MongoDB 6+ deployment)
 
 ### 1. Install dependencies
 
@@ -85,7 +84,8 @@ cp .env.example .env
 A typical local setup:
 
 ```dotenv
-DATABASE_URL="postgresql://leadgun:leadgun@127.0.0.1:5433/leadgun"
+MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority"
+MONGODB_DB="leadgun"
 OPENAI_API_KEY="sk-..."
 INGEST_URL="http://127.0.0.1:3000/api/ingest/leads"
 INGEST_SECRET="change-me"
@@ -96,7 +96,8 @@ Key variables:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
+| `MONGODB_URI` | Yes | MongoDB Atlas connection string |
+| `MONGODB_DB` | No | Database name; defaults to `leadgun` |
 | `OPENAI_API_KEY` | For AI features | Agent, classification, query rewriting, drafts |
 | `OPENAI_MODEL` | No | Model override; defaults to `gpt-4o-mini` |
 | `INGEST_SECRET` | Recommended | Shared secret for ingestion and scrape-complete webhooks |
@@ -105,7 +106,6 @@ Key variables:
 | `CDP_URL` | No | Chrome debugging URL; defaults to `http://127.0.0.1:9222` |
 | `CHROME_PATH` | No | Chrome executable; defaults to `google-chrome` |
 | `CHROME_PROFILE_DIR` | No | Persistent Chrome profile; defaults to `~/.config/my-site-test` |
-| `PGDATA` / `PGCTL` | No | Local PostgreSQL data directory and control binary |
 | `NEXT_PUBLIC_API_URL` | No | UI API URL; defaults to `http://localhost:3000` |
 | `APP_USER_ID` | No | Local user id; defaults to `default-user` |
 
@@ -113,12 +113,7 @@ The UI reads `NEXT_PUBLIC_API_URL` from `web/.env` (or `web/.env.local`). You on
 
 ### 3. Prepare the database
 
-```bash
-npx prisma generate
-npx prisma db push
-```
-
-`db push` creates or updates the tables from `prisma/schema.prisma`. PostgreSQL must be running and the database in `DATABASE_URL` must exist. The included launcher can start an existing local `.pgdata` cluster.
+No migration step is needed. On startup the backend connects to `MONGODB_URI` and creates its collections and indexes (`src/db/indexes.js`). In Atlas, allow your machine's IP under Network Access and give the database user read/write access to the `MONGODB_DB` database.
 
 ### 4. Run the app
 
@@ -187,11 +182,11 @@ Without source flags, the CLI uses the sources enabled in Settings. If all expli
 4. Normalize and filter posts with the heuristic matcher.
 5. Optionally refine leads with the LLM classifier.
 6. Save JSON snapshots under `data/`.
-7. Push normalized leads into PostgreSQL through `/api/ingest/leads`.
+7. Push normalized leads into MongoDB through `/api/ingest/leads`.
 8. Send Discord notifications and a scrape-complete webhook.
 9. Update the tracked `ScrapeJob` and notify the UI through SSE/polling.
 
-PostgreSQL is the source of truth for the dashboard. Files under `data/` are scraper snapshots and local settings, not the UI database.
+MongoDB is the source of truth for the dashboard. Files under `data/` are scraper snapshots and local settings, not the UI database.
 
 ## API
 
@@ -236,10 +231,9 @@ Scrapers depend on each site's current DOM and your session state. Login walls, 
 | `npm --prefix web run lint` | UI lint |
 | `cd web && npx tsc --noEmit` | UI type check |
 | `npm --prefix web run build` | Production UI build |
-| `npx prisma db push` | Apply Prisma schema |
-| `./scripts/start-leadgun.sh` | Start PostgreSQL, backend, and UI |
+| `./scripts/start-leadgun.sh` | Start backend and UI |
 
-`scripts/start-leadgun.sh` contains machine-specific Node/PostgreSQL paths and is intended for this local setup. Adjust it before reusing it elsewhere. It expects the local `.pgdata` PostgreSQL cluster to exist.
+`scripts/start-leadgun.sh` contains machine-specific Node paths and is intended for this local setup. Adjust it before reusing it elsewhere.
 
 ## Verification
 
@@ -260,7 +254,7 @@ curl http://localhost:3000/api/scrapers
 - UI API URL: `web/.env` or `web/.env.local`.
 - Sources, default queries, scoring thresholds, age windows, LLM limits, and cron schedule: `src/config/index.js`.
 - Per-source toggles: Settings page or `data/scraper-settings.json`.
-- Prisma models: `prisma/schema.prisma`.
+- Database access: `src/db/` (connection in `client.js`, indexes in `indexes.js`, queries in `leads.js`, `chat.js`, `scrapeJobs.js`).
 
 Default behavior keeps leads posted within 15 days and treats anything under 7 days as healthy. These values can be changed in `src/config/index.js`.
 
@@ -274,7 +268,7 @@ Default behavior keeps leads posted within 15 days and treats anything under 7 d
 
 - Designed as a local, single-user tool, not a multi-tenant SaaS.
 - Scraper reliability depends on Chrome sessions and target-site markup.
-- Chat lead cards are partly tracked in memory; scrape-job results reload from PostgreSQL.
+- Chat lead cards are partly tracked in memory; scrape-job results reload from MongoDB.
 - Separate scraper processes do not currently share a global queue.
 - No automated test suite.
 
