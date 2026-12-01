@@ -1,7 +1,8 @@
 "use strict";
 
 const { prisma } = require("../lib/prisma");
-const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead, addOutreach, listOutreach, listActivity, addDraft, getLeadStats } = require("../db/leads");
+const { ensureUser, listConversations, getOrCreateConversation, addMessage, listMessages, getConversation, touchConversation } = require("../db/chat");
+const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead, addOutreach, listOutreach, listActivity, addDraft, getLeadStats, findLeadsByIds } = require("../db/leads");
 const { normalizeLead } = require("../lib/normalize");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 const { getOpenAI, model } = require("../lib/openai");
@@ -208,9 +209,7 @@ function register(app) {
   });
 
   app.get("/api/chat", async (req, res) => {
-    const userId = process.env.APP_USER_ID || "default-user";
-    await prisma.user.upsert({ where: { id: userId }, create: { id: userId, name: "LeadGun User" }, update: {} });
-    const conversations = await prisma.chatConversation.findMany({ where: { userId }, orderBy: { updatedAt: "desc" }, include: { messages: { take: 1, orderBy: { createdAt: "desc" } } } });
+    const conversations = await listConversations(await ensureUser());
     res.json({ ok: true, conversations });
   });
 
@@ -218,21 +217,9 @@ function register(app) {
     const body = req.body || {};
     const message = String(body.message || "").trim();
     if (!message) return res.status(400).send("message required");
-    const userId = process.env.APP_USER_ID || "default-user";
-    await prisma.user.upsert({ where: { id: userId }, create: { id: userId, name: "LeadGun User" }, update: {} });
-    let conversationId = body.conversationId;
-    if (!conversationId) {
-      const conv = await prisma.chatConversation.create({ data: { userId, title: message.slice(0, 60) } });
-      conversationId = conv.id;
-    } else {
-      const exists = await prisma.chatConversation.findUnique({ where: { id: conversationId } });
-      if (!exists) {
-        const conv = await prisma.chatConversation.create({ data: { userId, title: message.slice(0, 60) } });
-        conversationId = conv.id;
-      }
-    }
-    await prisma.chatMessage.create({ data: { conversationId, role: "user", content: message } });
-    const prior = await prisma.chatMessage.findMany({ where: { conversationId }, orderBy: { createdAt: "asc" } });
+    const conversationId = await getOrCreateConversation(body.conversationId ? String(body.conversationId) : null, await ensureUser(), message.slice(0, 60));
+    await addMessage(conversationId, "user", message);
+    const prior = await listMessages(conversationId);
     const prompt = prior.map((m) => (m.role === "assistant" ? "Assistant" : "User") + ": " + m.content).join("\n\n");
     const recentIds = conversationLeads.get(conversationId) || [];
     const leadContext = recentIds.length ? `\n\n[System context: recently retrieved lead IDs (most recent last): ${recentIds.join(", ")}]` : "";
@@ -281,8 +268,8 @@ function register(app) {
         }
       } catch {}
       if (ids.length) conversationLeads.set(conversationId, [...new Set(ids)]);
-      await prisma.chatMessage.create({ data: { conversationId, role: "assistant", content: output } });
-      await prisma.chatConversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+      await addMessage(conversationId, "assistant", output);
+      await touchConversation(conversationId);
     } catch (err) {
       res.write("\n[error: " + String(err && err.message ? err.message : err) + "]");
     } finally {
@@ -297,7 +284,7 @@ function register(app) {
     const cid = String(req.query.conversationId || "");
     const ids = conversationLeads.get(cid) || [];
     if (!ids.length) return res.json({ ok: true, leads: [] });
-    const leads = await prisma.lead.findMany({ where: { id: { in: ids } } });
+    const leads = await findLeadsByIds(ids);
     const byId = new Map(leads.map((l) => [l.id, l]));
     const ordered = ids.map((id) => byId.get(id)).filter(Boolean).map((l) => {
       const f = freshnessFor(l, Date.now());
@@ -338,10 +325,7 @@ function register(app) {
 
 
   app.get("/api/chat/:id", async (req, res) => {
-    const conversation = await prisma.chatConversation.findUnique({
-      where: { id: req.params.id },
-      include: { messages: { orderBy: { createdAt: "asc" } } },
-    });
+    const conversation = await getConversation(req.params.id);
     if (!conversation) return res.status(404).json({ ok: false, error: "not found" });
     res.json({ ok: true, conversation });
   });
