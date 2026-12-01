@@ -1,7 +1,7 @@
 "use strict";
 
 const { prisma } = require("../lib/prisma");
-const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead } = require("../db/leads");
+const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead, addOutreach, listOutreach, listActivity, addDraft, getLeadStats } = require("../db/leads");
 const { normalizeLead } = require("../lib/normalize");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 const { getOpenAI, model } = require("../lib/openai");
@@ -129,56 +129,39 @@ function register(app) {
   });
 
   app.get("/api/leads/:id/outreach", async (req, res) => {
-    const items = await prisma.outreach.findMany({ where: { leadId: req.params.id }, orderBy: { createdAt: "desc" } });
+    const items = await listOutreach(req.params.id);
     res.json({ ok: true, items });
   });
 
   app.post("/api/leads/:id/outreach", async (req, res) => {
     const id = req.params.id;
     const body = req.body || {};
-    const lead = await prisma.lead.findUnique({ where: { id } });
+    const lead = await findLead(id);
     if (!lead) return res.status(404).json({ ok: false, error: "not found" });
     const message = String(body.messageContent ?? body.message ?? "").trim();
     if (!message) return res.status(400).json({ ok: false, error: "message required" });
-    const outreach = await prisma.outreach.create({
-      data: {
-        leadId: id,
-        platform: String(body.platform ?? lead.platform),
-        messageContent: message,
-        direction: String(body.direction ?? "outbound"),
-        status: String(body.status ?? "draft"),
-        sentAt: body.sentAt ? new Date(body.sentAt) : null,
-        repliedAt: body.repliedAt ? new Date(body.repliedAt) : null,
-      },
+    const outreach = await addOutreach({
+      leadId: id,
+      platform: String(body.platform ?? lead.platform),
+      messageContent: message,
+      direction: String(body.direction ?? "outbound"),
+      status: String(body.status ?? "draft"),
+      sentAt: body.sentAt ? new Date(body.sentAt) : null,
+      repliedAt: body.repliedAt ? new Date(body.repliedAt) : null,
     });
-    await prisma.leadActivity.create({ data: { leadId: id, activityType: body.direction === "inbound" ? "reply_received" : "outreach", description: `${String(body.direction ?? "outbound")} ${body.status ?? "draft"}: ${message.slice(0, 160)}` } });
+    await addActivity(id, body.direction === "inbound" ? "reply_received" : "outreach", `${String(body.direction ?? "outbound")} ${body.status ?? "draft"}: ${message.slice(0, 160)}`);
     res.json({ ok: true, outreach });
   });
 
   app.get("/api/stats", async (req, res) => {
-    const now = new Date();
-    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const [total, today, week, uncontacted, saved, replied, interested, outreachCount] = await Promise.all([
-      prisma.lead.count(),
-      prisma.lead.count({ where: { discoveredAt: { gte: startToday } } }),
-      prisma.lead.count({ where: { discoveredAt: { gte: weekAgo } } }),
-      prisma.lead.count({ where: { status: { in: ["new", "saved"] } } }),
-      prisma.lead.count({ where: { isSaved: true } }),
-      prisma.lead.count({ where: { status: "replied" } }),
-      prisma.lead.count({ where: { status: "interested" } }),
-      prisma.outreach.count(),
-    ]);
-    const byPlatform = await prisma.lead.groupBy({ by: ["platform"], _count: { _all: true } });
-    const byStatus = await prisma.lead.groupBy({ by: ["status"], _count: { _all: true } });
-    const latest = await prisma.lead.findMany({ orderBy: { discoveredAt: "desc" }, take: 10 });
-    const activity = await prisma.leadActivity.findMany({ orderBy: { createdAt: "desc" }, take: 15, include: { lead: { select: { platform: true, username: true, title: true } } } });
-    res.json({ ok: true, metrics: { total, today, week, uncontacted, saved, replied, interested, outreachCount }, byPlatform: byPlatform.map((r) => ({ platform: r.platform, count: r._count._all })), byStatus: byStatus.map((r) => ({ status: r.status, count: r._count._all })), latest, activity });
+    const { byPlatform, byStatus, ...metrics } = await getLeadStats();
+    const [latest, activity] = await Promise.all([findLeads({}, { limit: 10 }), listActivity({ limit: 15, withLead: true })]);
+    res.json({ ok: true, metrics, byPlatform, byStatus, latest, activity });
   });
 
   app.post("/api/ai/draft-reply", async (req, res) => {
     const leadId = String((req.body || {}).leadId || "");
-    const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+    const lead = await findLead(leadId);
     if (!lead) return res.status(404).json({ ok: false, error: "lead not found" });
     const resp = await getOpenAI().chat.completions.create({
       model,
@@ -186,8 +169,7 @@ function register(app) {
       max_tokens: 400,
     });
     const draft = resp.choices[0]?.message?.content?.trim() || "";
-    await prisma.outreach.create({ data: { leadId, platform: lead.platform, messageContent: draft, direction: "outbound", status: "draft" } });
-    await prisma.leadActivity.create({ data: { leadId, activityType: "draft", description: "AI reply draft generated" } });
+    await addDraft(lead, draft);
     res.json({ ok: true, draft });
   });
 
