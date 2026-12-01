@@ -7,14 +7,14 @@ LeadGun is a two-process application:
 1. A **Next.js UI** on `http://localhost:3001`.
 2. A **Node.js/Express API** on `http://localhost:3000`.
 
-The Express API owns all business logic: lead data, chat, AI tools, scrape jobs, ingestion, notifications, and PostgreSQL access through Prisma. The Next.js app is the user interface only; it has no API routes of its own.
+The Express API owns all business logic: lead data, chat, AI tools, scrape jobs, ingestion, notifications, and MongoDB access through the official `mongodb` driver (all queries live in `src/db/`). The Next.js app is the user interface only; it has no API routes of its own.
 
 Scraping runs in a separate child Node.js process. That process uses Playwright to control Chrome through the Chrome DevTools Protocol (CDP), collects leads, writes JSON snapshots, and posts normalized leads back to the Express ingestion API.
 
 ```mermaid
 flowchart LR
   UI[Next.js UI :3001] -->|REST + text stream| API[Express API :3000]
-  API --> DB[(PostgreSQL :5433)]
+  API --> DB[(MongoDB Atlas)]
   API --> AGENT[OpenAI Agents SDK]
   AGENT --> API
   API -->|spawn| CLI[Scraper CLI]
@@ -32,13 +32,13 @@ flowchart LR
 
 | Process | Default port | Entry point | Responsibility |
 | --- | --- | --- | --- |
-| Express API | `3000` | `src/server.js` | REST API, chat, AI tools, scrape-job tracking, Prisma access |
+| Express API | `3000` | `src/server.js` | REST API, chat, AI tools, scrape-job tracking, database access |
 | Next.js UI | `3001` | `web/` | Dashboard, lead explorer, AI chat, outreach UI |
 | Scraper worker | none | `src/cli.js` | Playwright scraping, filtering, Discord notification, DB ingestion |
-| PostgreSQL | `5433` | `.pgdata` cluster | Persistent lead, chat, outreach, and scrape-job data |
+| MongoDB Atlas | hosted | `MONGODB_URI` | Persistent lead, chat, outreach, and scrape-job data |
 | Chrome | `9222` CDP | Playwright | Logged-in browser session used by all scrapers |
 
-The installed launch script `scripts/start-leadgun.sh` starts PostgreSQL, the backend, and the UI. It is registered in the user crontab with `@reboot`.
+The installed launch script `scripts/start-leadgun.sh` starts the backend and the UI. It is registered in the user crontab with `@reboot`.
 
 ## Repository Layout
 
@@ -56,7 +56,6 @@ LeadGun/
 │   │   ├── openai.js             Shared OpenAI client/model configuration
 │   │   ├── normalize.js          Lead normalization for database ingestion
 │   │   ├── platform.js           Platform/date/URL helpers
-│   │   └── prisma.js             Shared Prisma client
 │   ├── jobs/
 │   │   └── scrapeJob.js          Full scrape pipeline and persistence
 │   ├── scraper/
@@ -88,8 +87,6 @@ LeadGun/
 │       └── components/
 │           ├── Sidebar.tsx       Main navigation
 │           └── LeadCard.tsx      Shared lead card
-├── prisma/
-│   └── schema.prisma             PostgreSQL models
 ├── scripts/
 │   └── start-leadgun.sh          Boot-time stack launcher
 ├── data/                         JSON snapshots produced by the scraper
@@ -101,7 +98,7 @@ LeadGun/
 ### `src/server.js`
 
 - Loads environment variables and configuration.
-- Starts PostgreSQL locally when the configured cluster exists but is stopped.
+- Connects to MongoDB (`src/db/client.js`) and ensures indexes (`src/db/indexes.js`) before listening.
 - Registers API routes from `src/routes/api.js`.
 - Schedules scrapes with `node-cron`.
 - Optionally runs a scrape on startup.
@@ -157,7 +154,7 @@ The scrape pipeline:
 4. Normalize and filter posts with the matcher.
 5. Classify leads with the LLM when enabled.
 6. Save JSON snapshots under `data/`.
-7. Push leads to PostgreSQL through `/api/ingest/leads`.
+7. Push leads to MongoDB through `/api/ingest/leads`.
 8. Send Discord notifications.
 9. Post a completion webhook to the backend.
 
@@ -211,7 +208,7 @@ AI chat
   -> POST /api/chat
   -> LeadGun Assistant
   -> search_leads
-  -> Prisma/PostgreSQL
+  -> src/db/leads.js (MongoDB)
   -> streamed short response
   -> UI fetches /api/chat/leads
   -> lead cards
@@ -238,17 +235,19 @@ AI chat
 
 `node-cron` runs `runScrapeJob` every three hours inside the backend process. `npm start` also runs an initial scrape unless `--no-scrape` is passed. `npm run dev` starts without a startup scrape; `npm run dev:scrape` includes one.
 
-## Database Models
+## Database Collections
 
-| Model | Purpose |
+All database code lives in `src/db/`: `client.js` (connection, collection accessors, ids), `indexes.js` (index list, applied at startup), and query modules `leads.js` (leads, activity, outreach, stats), `chat.js`, and `scrapeJobs.js`. Routes and agent tools call these functions and never touch collections directly. Document `_id`s are hex strings and are returned to clients as `id`.
+
+| Collection | Purpose |
 | --- | --- |
-| `Lead` | Normalized lead, source metadata, score, workflow state, freshness |
-| `User` | Application user; defaults to `default-user` |
-| `ChatConversation` | Chat thread metadata |
-| `ChatMessage` | Persisted user/assistant messages |
-| `LeadActivity` | Notes, status changes, discovery, drafts, outreach events |
-| `Outreach` | Outbound/inbound messages and delivery/reply state |
-| `ScrapeJob` | Background scrape status, sources, final keywords, lead IDs, output/error |
+| `leads` | Normalized lead, source metadata, score, workflow state, freshness |
+| `users` | Application user; defaults to `default-user` |
+| `chatConversations` | Chat thread metadata |
+| `chatMessages` | Persisted user/assistant messages |
+| `leadActivities` | Notes, status changes, discovery, drafts, outreach events |
+| `outreach` | Outbound/inbound messages and delivery/reply state |
+| `scrapeJobs` | Background scrape status, sources, final keywords, lead IDs, output/error |
 
 Lead lists exclude archived leads by default. Freshness is derived from `postedAt` first, then discovery/source timestamps.
 
@@ -256,7 +255,8 @@ Lead lists exclude archived leads by default. Freshness is derived from `postedA
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
+| `MONGODB_URI` | MongoDB Atlas connection string |
+| `MONGODB_DB` | Database name (default `leadgun`) |
 | `OPENAI_API_KEY` | LLM classification, rewriting, agent, drafting |
 | `OPENAI_MODEL` | Optional model override |
 | `INGEST_URL` | Backend lead-ingestion endpoint used by the scraper |
@@ -265,7 +265,6 @@ Lead lists exclude archived leads by default. Freshness is derived from `postedA
 | `CDP_URL` | Chrome DevTools Protocol URL |
 | `CHROME_PATH` | Chrome executable |
 | `CHROME_PROFILE_DIR` | Persistent Chrome profile |
-| `PGDATA` / `PGCTL` | Local PostgreSQL data path and control binary |
 
 Source lists, query defaults, scoring thresholds, age windows, and schedules live in `src/config/index.js`.
 
@@ -276,14 +275,13 @@ npm run dev          # backend + UI, no startup scrape
 npm run dev:scrape   # backend + UI, with startup scrape
 npm start            # backend only, with scheduled/startup scrape
 npm run scrape -- --x --keywords="remote software developer"
-npx prisma db push   # apply schema changes to PostgreSQL
 ```
 
 ## Design Conventions
 
 - The backend is CommonJS Node.js; the UI is TypeScript/React.
 - All application APIs belong to Express, not Next.js route handlers.
-- PostgreSQL is the source of truth for UI workflows; JSON files remain scraper snapshots.
+- MongoDB is the source of truth for UI workflows; JSON files remain scraper snapshots.
 - Scrape jobs are asynchronous and tracked in `ScrapeJob`; chat never waits for a full scrape.
 - Search phrases must be complete multi-word phrases, never isolated generic tokens.
 - Discord notifications remain a first-class output alongside database ingestion.

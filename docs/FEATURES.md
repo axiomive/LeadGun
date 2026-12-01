@@ -15,7 +15,7 @@
 - Detects login walls, rate limits, verification challenges, and closed tabs.
 - Retries a failed platform tab once where the scraper supports it.
 - Runs selected platforms in parallel when more than one source is requested.
-- Avoids duplicate leads through URL/key based merging and Prisma upserts.
+- Avoids duplicate leads through URL/key based merging and database upserts keyed on post URL.
 
 ## AI Search Query Rewriting
 
@@ -58,7 +58,7 @@ remote software engineer
 
 ## Lead Database
 
-- Stores normalized leads in PostgreSQL through Prisma.
+- Stores normalized leads in MongoDB Atlas.
 - Stores platform, title, content, URL, author, company, location, skills, budget, score, status, and source metadata.
 - Preserves workflow fields such as status, saved state, and archived state when a lead is re-ingested.
 - Excludes archived leads from normal lists by default.
@@ -166,17 +166,15 @@ remote software engineer
 - One-command development startup: `npm run dev`.
 - Optional startup scrape: `npm run dev:scrape`.
 - Standalone scraper CLI with source flags and keyword overrides.
-- Persistent PostgreSQL cluster under `.pgdata`.
-- Backend auto-starts the local PostgreSQL cluster if it is stopped.
-- `scripts/start-leadgun.sh` starts PostgreSQL, backend, and UI.
+- Hosted MongoDB Atlas database; indexes are created automatically on startup.
+- `scripts/start-leadgun.sh` starts the backend and UI.
 - User crontab `@reboot` entry starts the stack when the machine boots.
-- Prisma schema managed from `prisma/schema.prisma`.
 
 ## Current Limitations
 
 - Scraper reliability depends on a logged-in Chrome session and the target site's current DOM.
 - Login walls, rate limits, or verification challenges can reduce or empty a scrape.
 - There is no automated test suite yet; verification is done with syntax checks, type checks, API calls, and manual UI testing.
-- Chat conversation lead cards are partly tracked in memory; scrape-job cards are reloaded from PostgreSQL.
+- Chat conversation lead cards are partly tracked in memory; scrape-job cards are reloaded from MongoDB.
 - The application is designed as a local single-user tool, not a multi-tenant SaaS deployment.
 - Background scrape jobs do not currently enforce a global queue across separate scraper processes.
