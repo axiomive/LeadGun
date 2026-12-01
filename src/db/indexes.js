@@ -14,7 +14,7 @@ const INDEXES = {
     { key: { isSaved: 1 } },
     { key: { createdAt: 1 } },
   ],
-  chatConversations: [{ key: { userId: 1 } }, { key: { createdAt: 1 } }],
+  chatConversations: [{ key: { userId: 1 } }, { key: { createdAt: 1 } }, { key: { updatedAt: 1 } }],
   chatMessages: [{ key: { conversationId: 1 } }, { key: { createdAt: 1 } }],
   leadActivities: [{ key: { leadId: 1 } }, { key: { createdAt: 1 } }],
   outreach: [{ key: { leadId: 1 } }, { key: { status: 1 } }, { key: { createdAt: 1 } }],

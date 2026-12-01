@@ -4,9 +4,9 @@ const { MongoClient, ObjectId } = require("mongodb");
 
 let client = null;
 let db = null;
+let connecting = null;
 
-async function connect() {
-  if (db) return db;
+async function open() {
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error("MONGODB_URI is not set. Add your MongoDB Atlas connection string to .env.");
   client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
@@ -18,6 +18,13 @@ async function connect() {
   }
   db = client.db(process.env.MONGODB_DB || "leadgun");
   return db;
+}
+
+// Concurrent callers share one in-flight connection; a failed attempt can be retried.
+function connect() {
+  if (db) return Promise.resolve(db);
+  connecting = connecting || open().finally(() => { connecting = null; });
+  return connecting;
 }
 
 function getDb() {
