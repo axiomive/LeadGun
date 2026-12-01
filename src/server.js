@@ -13,6 +13,8 @@ const { runScrapeJob, isRunning } = require("./jobs/scrapeJob");
 const { loadState, ensureDataDir } = require("./services/store");
 const { llmStatus } = require("./services/classifier");
 const { getScraperSettings } = require("./services/scraperSettings");
+const { connect } = require("./db/client");
+const { ensureIndexes } = require("./db/indexes");
 
 const app = express();
 app.use(express.json({ limit: "50mb" }));
@@ -65,6 +67,9 @@ function ensureDatabase() {
 
 async function start() {
   ensureDatabase();
+  await connect();
+  await ensureIndexes();
+  console.log("🍃 MongoDB connected, indexes ready");
   await ensureDataDir();
   const scraperSettings = await getScraperSettings();
   const enabledSources = Object.entries(scraperSettings).filter(([, enabled]) => enabled).map(([id]) => id);
