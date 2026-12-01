@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Lead } from "@prisma/client";
+import type { Lead } from "@/types";
 import LeadCard from "@/components/LeadCard";
 import Icon from "@/components/Icon";
 import { Badge, ButtonLink, EmptyState, LoadingState, PageHeader } from "@/components/ui";

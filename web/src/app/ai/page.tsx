@@ -8,8 +8,7 @@ import LeadCard from "@/components/LeadCard";
 import Icon from "@/components/Icon";
 import { Badge, IconButton } from "@/components/ui";
 import { NEW_CHAT_EVENT, readActiveConversation, rememberActiveConversation } from "@/lib/chatSession";
-import type { Lead } from "@prisma/client";
-import type { ConversationDetail, ConversationSummary, ScrapeJobDetail, ScrapeJobSummary } from "@/types";
+import type { Lead, ConversationDetail, ConversationSummary, ScrapeJobDetail, ScrapeJobSummary } from "@/types";
 
 const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
 
