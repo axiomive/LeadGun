@@ -79,12 +79,16 @@ async function getLeadWithHistory({ id, postUrl }) {
   return { ...toApi(lead), activities: toApi(activities), outreach: toApi(outreachItems) };
 }
 
-async function addActivity(leadId, activityType, description = null) {
-  // Stands in for the old foreign key: never write activity for a missing lead.
-  if (!(await leads().countDocuments({ _id: leadId }, { limit: 1 }))) throw new Error(`lead not found: ${leadId}`);
+async function insertActivity(leadId, activityType, description) {
   const doc = { _id: newId(), leadId, activityType, description, createdAt: new Date() };
   await leadActivities().insertOne(doc);
   return toApi(doc);
+}
+
+async function addActivity(leadId, activityType, description = null) {
+  // Stands in for the old foreign key: never write activity for a missing lead.
+  if (!(await leads().countDocuments({ _id: leadId }, { limit: 1 }))) throw new Error(`lead not found: ${leadId}`);
+  return insertActivity(leadId, activityType, description);
 }
 
 /** Upsert a normalized lead by postUrl; re-ingest keeps the user's status/saved/archived. */
@@ -98,7 +102,7 @@ async function ingestLead(normalized) {
   }
   const doc = { ...LEAD_DEFAULTS, ...normalized, _id: newId(), discoveredAt: normalized.discoveredAt || now, createdAt: now, updatedAt: now };
   await leads().insertOne(doc);
-  await addActivity(doc._id, "discovered", `Discovered from ${doc.platform}${doc.source ? ` (${doc.source})` : ""}`);
+  await insertActivity(doc._id, "discovered", `Discovered from ${doc.platform}${doc.source ? ` (${doc.source})` : ""}`);
   return { inserted: true };
 }
 

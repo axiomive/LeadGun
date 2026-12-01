@@ -21,24 +21,41 @@ function authorizedIngest(req) {
 }
 
 // Query-string form of the lead filters -> buildLeadFilter params.
+// Values are forced to strings so `?platform[$ne]=x` style objects can never reach a Mongo filter.
 function leadParamsFromQuery(qp) {
+  const str = (v) => (v === undefined ? "" : String(v)).trim();
   const bool = (v) => (v === "true" ? true : v === "false" ? false : undefined);
   return {
-    platform: (qp.platform || "").trim(),
-    status: (qp.status || "").trim(),
-    archived: qp.archived,
+    platform: str(qp.platform),
+    status: str(qp.status),
+    archived: str(qp.archived),
     saved: bool(qp.saved),
     contacted: bool(qp.contacted),
-    minScore: parseInt(qp.minScore || "0", 10),
-    maxScore: parseInt(qp.maxScore || "0", 10),
-    dateFrom: qp.dateFrom,
-    dateTo: qp.dateTo,
-    q: (qp.q || "").trim(),
-    freshness: qp.freshness,
+    minScore: parseInt(str(qp.minScore) || "0", 10),
+    maxScore: parseInt(str(qp.maxScore) || "0", 10),
+    dateFrom: str(qp.dateFrom),
+    dateTo: str(qp.dateTo),
+    q: str(qp.q),
+    freshness: str(qp.freshness),
   };
 }
 
-function register(app) {
+// Express 4 ignores rejected promises and Node then exits; send them to the error handler instead.
+const wrap = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res)).catch(next);
+
+function handleError(err, req, res, next) {
+  const message = String(err && err.message ? err.message : err);
+  console.error(`${req.method} ${req.path} failed: ${message}`);
+  if (res.headersSent) return next(err); // mid-stream: let Express close the connection
+  res.status(500).json({ ok: false, error: message });
+}
+
+function register(expressApp) {
+  const app = {
+    get: (path, handler) => expressApp.get(path, wrap(handler)),
+    post: (path, handler) => expressApp.post(path, wrap(handler)),
+    patch: (path, handler) => expressApp.patch(path, wrap(handler)),
+  };
   app.get("/health", (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
 
   app.get("/api/scrapers", async (req, res) => {
@@ -344,6 +361,8 @@ function register(app) {
     res.json({ ok: true, job, leads });
   });
 
+
+  expressApp.use(handleError);
 }
 
 module.exports = { register };
