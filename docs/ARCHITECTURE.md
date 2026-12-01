@@ -53,7 +53,7 @@ LeadGun/
 │   │   └── api.js                All HTTP/API routes
 │   ├── lib/
 │   │   ├── agent.js              OpenAI agent and tool definitions
-│   │   ├── openai.js             Shared OpenAI client/model configuration
+│   │   ├── openai.js             Shared client for the configured OpenAI-compatible AI provider
 │   │   ├── normalize.js          Lead normalization for database ingestion
 │   │   ├── platform.js           Platform/date/URL helpers
 │   ├── jobs/
@@ -257,8 +257,9 @@ Lead lists exclude archived leads by default. Freshness is derived from `postedA
 | --- | --- |
 | `MONGODB_URI` | MongoDB Atlas connection string |
 | `MONGODB_DB` | Database name (default `leadgun`) |
-| `OPENAI_API_KEY` | LLM classification, rewriting, agent, drafting |
-| `OPENAI_MODEL` | Optional model override |
+| `AI_PROVIDER_KEY` | LLM classification, rewriting, agent, drafting |
+| `AI_PROVIDER_BASE_URL` | OpenAI-compatible API base URL (default OpenAI) |
+| `AI_PROVIDER_MODEL` | Model id (default `gpt-4o-mini`) |
 | `INGEST_URL` | Backend lead-ingestion endpoint used by the scraper |
 | `INGEST_SECRET` | Shared ingestion/webhook secret |
 | `DISCORD_BOT_TOKEN` | Discord notification bot token |

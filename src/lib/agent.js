@@ -2,11 +2,17 @@
 
 const path = require("path");
 const { spawn } = require("child_process");
-const { Agent, tool, run } = require("@openai/agents");
+const { Agent, tool, run, setDefaultOpenAIClient, setOpenAIAPI, setTracingDisabled } = require("@openai/agents");
 const { z } = require("zod");
 const { createJob, updateJob: saveJob } = require("../db/scrapeJobs");
 const { buildLeadFilter, findLeads, getLeadWithHistory, addActivity, updateLead, findLead, addDraft, listOutreach, listActivity, getLeadStats } = require("../db/leads");
-const { getOpenAI, model } = require("./openai");
+const { getOpenAI, hasOpenAI, model } = require("./openai");
+
+// Run the agent on the configured provider: Chat Completions is the API every
+// OpenAI-compatible provider serves, and tracing would upload runs to OpenAI.
+if (hasOpenAI()) setDefaultOpenAIClient(getOpenAI());
+setOpenAIAPI("chat_completions");
+setTracingDisabled(true);
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 
 const PROJECT_ROOT = path.resolve(__dirname, "..", "..");
