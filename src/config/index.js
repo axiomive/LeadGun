@@ -149,11 +149,12 @@ module.exports = {
     Odoo: ["Odoo developer needed", "Odoo customization", "Odoo integration", "need help with Odoo", "Odoo contract developer", "hire Odoo development agency"],
     nextjs: ["Next.js developer needed", "freelance Next.js developer", "Next.js development agency", "contract Next.js developer"],
   },
+  // Any OpenAI-compatible provider (OpenAI, OpenCode, OpenRouter, ...), set via AI_PROVIDER_* in .env.
   llm: {
     enabled: true,
-    apiKey: (process.env.OPENAI_API_KEY || "").trim(),
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
+    apiKey: (process.env.AI_PROVIDER_KEY || "").trim(),
+    baseUrl: (process.env.AI_PROVIDER_BASE_URL || "https://api.openai.com/v1").trim().replace(/\/+$/, ""),
+    model: (process.env.AI_PROVIDER_MODEL || "gpt-4o-mini").trim(),
     timeoutMs: 30000,
     maxCallsPerRun: 30,
   },

@@ -1,21 +1,19 @@
 "use strict";
 
 const { OpenAI } = require("openai");
+const { llm } = require("../config");
 
-const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+// OpenAI SDK client pointed at whichever OpenAI-compatible provider .env names.
+const model = llm.model;
 let client = null;
 
-function apiKey() {
-  return (process.env.OPENAI_API_KEY || "").trim();
-}
-
 function getOpenAI() {
-  if (!client) client = new OpenAI({ apiKey: apiKey() });
+  if (!client) client = new OpenAI({ apiKey: llm.apiKey, baseURL: llm.baseUrl });
   return client;
 }
 
 function hasOpenAI() {
-  return Boolean(apiKey());
+  return Boolean(llm.apiKey);
 }
 
 module.exports = { getOpenAI, hasOpenAI, model };

@@ -86,7 +86,9 @@ A typical local setup:
 ```dotenv
 MONGODB_URI="mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority"
 MONGODB_DB="leadgun"
-OPENAI_API_KEY="sk-..."
+AI_PROVIDER_KEY="sk-..."
+AI_PROVIDER_BASE_URL="https://api.openai.com/v1"
+AI_PROVIDER_MODEL="gpt-4o-mini"
 INGEST_URL="http://127.0.0.1:3000/api/ingest/leads"
 INGEST_SECRET="change-me"
 DISCORD_BOT_TOKEN="..."
@@ -98,8 +100,9 @@ Key variables:
 | --- | --- | --- |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection string |
 | `MONGODB_DB` | No | Database name; defaults to `leadgun` |
-| `OPENAI_API_KEY` | For AI features | Agent, classification, query rewriting, drafts |
-| `OPENAI_MODEL` | No | Model override; defaults to `gpt-4o-mini` |
+| `AI_PROVIDER_KEY` | For AI features | API key for the AI provider (agent, classification, query rewriting, drafts) |
+| `AI_PROVIDER_BASE_URL` | No | Any OpenAI-compatible API base URL; defaults to `https://api.openai.com/v1` |
+| `AI_PROVIDER_MODEL` | No | Model id at that provider; defaults to `gpt-4o-mini` |
 | `INGEST_SECRET` | Recommended | Shared secret for ingestion and scrape-complete webhooks |
 | `INGEST_URL` | No | Ingestion endpoint; defaults to `http://127.0.0.1:3000/api/ingest/leads` |
 | `DISCORD_BOT_TOKEN` | No | Enables Discord notifications; set the channel in `src/config/index.js` |

@@ -111,8 +111,9 @@ The scraper depends on a valid logged-in Chrome session for reliable results. Lo
 | --- | --- | --- |
 | `MONGODB_URI` | Yes | MongoDB Atlas connection string |
 | `MONGODB_DB` | No | Database name (default `leadgun`) |
-| `OPENAI_API_KEY` | Yes for AI | Agent, rewriting, classification, drafts |
-| `OPENAI_MODEL` | No | Override the default model |
+| `AI_PROVIDER_KEY` | Yes for AI | Agent, rewriting, classification, drafts |
+| `AI_PROVIDER_BASE_URL` | No | OpenAI-compatible API base URL (default OpenAI) |
+| `AI_PROVIDER_MODEL` | No | Model id (default `gpt-4o-mini`) |
 | `INGEST_URL` | Yes for DB ingestion | Scraper-to-backend ingestion endpoint |
 | `INGEST_SECRET` | Yes | Shared secret for ingestion and webhook calls |
 | `DISCORD_BOT_TOKEN` | For Discord | Bot token used by notification service |
