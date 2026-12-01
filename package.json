@@ -15,7 +15,6 @@
   "type": "commonjs",
   "dependencies": {
     "@openai/agents": "^0.21.0",
-    "@prisma/client": "^6.19.3",
     "concurrently": "^10.0.6",
     "cors": "^2.8.6",
     "dotenv": "^18.0.5",
@@ -24,12 +23,6 @@
     "node-cron": "^3.0.3",
     "openai": "^7.43.0",
     "playwright": "^1.63.0",
-    "prisma": "^6.19.3",
     "zod": "^4.6.7"
-  },
-  "allowScripts": {
-    "@prisma/client@6.19.3": true,
-    "@prisma/engines@6.19.3": true,
-    "prisma@6.19.3": true
   }
 }

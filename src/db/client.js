@@ -36,7 +36,7 @@ const collection = (name) => () => getDb().collection(name);
 // Public ids stay strings (cuid-like opaque ids), so _id is a hex string rather than an ObjectId.
 const newId = () => new ObjectId().toHexString();
 
-// Rename _id -> id so API responses keep the shape Prisma returned.
+// Rename _id -> id so API responses keep their public `id` field.
 function toApi(doc) {
   if (Array.isArray(doc)) return doc.map(toApi);
   if (!doc || typeof doc !== "object" || doc instanceof Date) return doc;

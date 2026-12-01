@@ -110,7 +110,7 @@ async function updateLead(id, patch) {
   return toApi(lead);
 }
 
-/** Activity feed, newest first; withLead attaches { platform, username, title } like the old Prisma include. */
+/** Activity feed, newest first; withLead attaches { platform, username, title } to each activity. */
 async function listActivity({ leadId, limit = 0, withLead = false } = {}) {
   const pipeline = [{ $match: leadId ? { leadId } : {} }, { $sort: { createdAt: -1 } }];
   if (limit) pipeline.push({ $limit: limit });
