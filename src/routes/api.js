@@ -1,6 +1,6 @@
 "use strict";
 
-const { prisma } = require("../lib/prisma");
+const { listJobs, getJob } = require("../db/scrapeJobs");
 const { ensureUser, listConversations, getOrCreateConversation, addMessage, listMessages, getConversation, touchConversation } = require("../db/chat");
 const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead, addOutreach, listOutreach, listActivity, addDraft, getLeadStats, findLeadsByIds } = require("../db/leads");
 const { normalizeLead } = require("../lib/normalize");
@@ -284,9 +284,7 @@ function register(app) {
     const cid = String(req.query.conversationId || "");
     const ids = conversationLeads.get(cid) || [];
     if (!ids.length) return res.json({ ok: true, leads: [] });
-    const leads = await findLeadsByIds(ids);
-    const byId = new Map(leads.map((l) => [l.id, l]));
-    const ordered = ids.map((id) => byId.get(id)).filter(Boolean).map((l) => {
+    const ordered = (await findLeadsByIds(ids)).map((l) => {
       const f = freshnessFor(l, Date.now());
       return { ...l, ageMs: f.ageMs, ageDays: f.ageDays, ageLabel: f.ageLabel, isFresh: f.isFresh, isHealthy: f.isHealthy, freshness: f.freshness };
     });
@@ -332,39 +330,17 @@ function register(app) {
 
 
   app.get("/api/scrape/jobs", async (req, res) => {
-    const where = {};
-    if (req.query.conversationId) where.conversationId = String(req.query.conversationId);
-    const jobs = await prisma.scrapeJob.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      take: 20,
-      select: {
-        id: true,
-        conversationId: true,
-        status: true,
-        sources: true,
-        keywords: true,
-        leadIds: true,
-        error: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    const jobs = await listJobs({ conversationId: req.query.conversationId ? String(req.query.conversationId) : undefined });
     res.json({ ok: true, jobs });
   });
 
   app.get("/api/scrape/jobs/:id", async (req, res) => {
-    const job = await prisma.scrapeJob.findUnique({ where: { id: req.params.id } });
+    const job = await getJob(req.params.id);
     if (!job) return res.status(404).json({ ok: false, error: "not found" });
-    let leads = [];
-    if (Array.isArray(job.leadIds) && job.leadIds.length) {
-      const found = await prisma.lead.findMany({ where: { id: { in: job.leadIds } } });
-      const byId = new Map(found.map((l) => [l.id, l]));
-      leads = job.leadIds.map((id) => byId.get(id)).filter(Boolean).map((l) => {
-        const f = freshnessFor(l, Date.now());
-        return { ...l, ageMs: f.ageMs, ageDays: f.ageDays, ageLabel: f.ageLabel, isFresh: f.isFresh, isHealthy: f.isHealthy, freshness: f.freshness };
-      });
-    }
+    const leads = (await findLeadsByIds(job.leadIds)).map((l) => {
+      const f = freshnessFor(l, Date.now());
+      return { ...l, ageMs: f.ageMs, ageDays: f.ageDays, ageLabel: f.ageLabel, isFresh: f.isFresh, isHealthy: f.isHealthy, freshness: f.freshness };
+    });
     res.json({ ok: true, job, leads });
   });
 
