@@ -5,8 +5,6 @@ require("dotenv").config({ quiet: true });
 const express = require("express");
 const cors = require("cors");
 const { register: registerApi } = require("./routes/api");
-const fs = require("fs");
-const { spawnSync } = require("child_process");
 const cron = require("node-cron");
 const config = require("./config");
 const { runScrapeJob, isRunning } = require("./jobs/scrapeJob");
@@ -51,22 +49,7 @@ app.get("/api/status", async (req, res) => {
   });
 });
 
-function ensureDatabase() {
-  const pgdata = process.env.PGDATA || "/home/personal/LeadGun/.pgdata";
-  const pgctl = process.env.PGCTL || "/usr/lib/postgresql/18/bin/pg_ctl";
-  if (!fs.existsSync(pgdata)) return;
-  const result = spawnSync(
-    pgctl,
-    ["-D", pgdata, "-o", "-k /tmp/opencode -p 5433", "-l", `${pgdata}/pg.log`, "start"],
-    { encoding: "utf8" }
-  );
-  if (result.status !== 0 && !(result.stderr || "").includes("already running")) {
-    console.log("DB start:", (result.stderr || result.stdout || "").slice(0, 200));
-  }
-}
-
 async function start() {
-  ensureDatabase();
   await connect();
   await ensureIndexes();
   console.log("🍃 MongoDB connected, indexes ready");

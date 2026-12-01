@@ -2,7 +2,7 @@
 
 const { getDb } = require("./client");
 
-// Mirrors the @@index / @unique entries of the former Prisma schema.
+// One entry per collection: the indexes its queries need, plus uniqueness rules.
 const INDEXES = {
   users: [{ key: { email: 1 }, unique: true, partialFilterExpression: { email: { $type: "string" } } }],
   leads: [
