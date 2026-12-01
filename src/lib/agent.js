@@ -5,6 +5,7 @@ const { spawn } = require("child_process");
 const { Agent, tool, run } = require("@openai/agents");
 const { z } = require("zod");
 const { prisma } = require("./prisma");
+const { buildLeadFilter, findLeads, getLeadWithHistory, addActivity, updateLead } = require("../db/leads");
 const { getOpenAI, model } = require("./openai");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 
@@ -45,29 +46,12 @@ const searchLeads = tool({
     dateTo: z.string().optional(),
   }),
   execute: async (params) => {
-    const where = {};
-    if (params.platform) where.platform = params.platform.toLowerCase();
-    if (params.status) where.status = params.status;
-    if (params.saved === true) where.isSaved = true;
-    if (params.saved === false) where.isSaved = false;
-    if (params.contacted === true) where.status = { in: ["contacted", "replied", "interested"] };
-    if (params.contacted === false) where.status = { in: ["new", "saved"] };
-    if (params.minScore) where.leadScore = { gte: params.minScore };
-    if (params.dateFrom || params.dateTo) {
-      where.discoveredAt = {};
-      if (params.dateFrom) where.discoveredAt.gte = new Date(params.dateFrom);
-      if (params.dateTo) where.discoveredAt.lte = new Date(params.dateTo);
-    }
-    if (params.q) {
-      where.OR = [
-        { title: { contains: params.q, mode: "insensitive" } },
-        { postContent: { contains: params.q, mode: "insensitive" } },
-        { username: { contains: params.q, mode: "insensitive" } },
-        { name: { contains: params.q, mode: "insensitive" } },
-        { capabilities: { has: params.q } },
-      ];
-    }
-    const items = await prisma.lead.findMany({ where, orderBy: { discoveredAt: "desc" }, take: params.limit ?? 20 });
+    // Agent search keeps its original rules: archived leads included, narrower q fields.
+    const filter = buildLeadFilter(
+      { ...params, platform: params.platform && params.platform.toLowerCase(), archived: "all" },
+      { qFields: ["title", "postContent", "username", "name", "capabilities"] }
+    );
+    const items = await findLeads(filter, { limit: params.limit ?? 20 });
     return JSON.stringify({ count: items.length, leads: items.map(summarizeLead) });
   },
 });
@@ -77,11 +61,7 @@ const getLeadDetails = tool({
   description: "Get full details, notes/activity and outreach history for one lead by id or postUrl.",
   parameters: z.object({ leadId: z.string().optional(), postUrl: z.string().optional() }),
   execute: async (params) => {
-    const lead = params.leadId
-      ? await prisma.lead.findUnique({ where: { id: params.leadId }, include: { activities: { orderBy: { createdAt: "desc" } }, outreach: { orderBy: { createdAt: "desc" } } } })
-      : params.postUrl
-        ? await prisma.lead.findUnique({ where: { postUrl: params.postUrl }, include: { activities: { orderBy: { createdAt: "desc" } }, outreach: { orderBy: { createdAt: "desc" } } } })
-        : null;
+    const lead = await getLeadWithHistory({ id: params.leadId, postUrl: params.postUrl });
     if (!lead) return JSON.stringify({ error: "lead not found" });
     return JSON.stringify(lead);
   },
@@ -115,8 +95,8 @@ const updateLeadStatus = tool({
   description: "Update a lead status.",
   parameters: z.object({ leadId: z.string(), status: z.string() }),
   execute: async ({ leadId, status }) => {
-    const lead = await prisma.lead.update({ where: { id: leadId }, data: { status } });
-    await prisma.leadActivity.create({ data: { leadId, activityType: "status_change", description: `Status changed to ${status}` } });
+    const lead = await updateLead(leadId, { status });
+    if (!lead) return JSON.stringify({ error: "lead not found" });
     return JSON.stringify({ ok: true, id: lead.id, status: lead.status });
   },
 });
@@ -127,8 +107,9 @@ const saveLeadTool = tool({
   parameters: z.object({ leadId: z.string(), saved: z.boolean().optional() }),
   execute: async ({ leadId, saved }) => {
     const value = saved ?? true;
-    const lead = await prisma.lead.update({ where: { id: leadId }, data: { isSaved: value } });
-    await prisma.leadActivity.create({ data: { leadId, activityType: value ? "saved" : "unsaved", description: value ? "Lead saved" : "Lead unsaved" } });
+    const lead = await updateLead(leadId, { isSaved: value });
+    if (!lead) return JSON.stringify({ error: "lead not found" });
+    await addActivity(leadId, value ? "saved" : "unsaved", value ? "Lead saved" : "Lead unsaved");
     return JSON.stringify({ ok: true, id: lead.id, isSaved: lead.isSaved });
   },
 });
@@ -138,7 +119,7 @@ const addLeadNote = tool({
   description: "Add a note/activity entry to a lead.",
   parameters: z.object({ leadId: z.string(), note: z.string() }),
   execute: async ({ leadId, note }) => {
-    const activity = await prisma.leadActivity.create({ data: { leadId, activityType: "note", description: note } });
+    const activity = await addActivity(leadId, "note", note);
     return JSON.stringify({ ok: true, activityId: activity.id });
   },
 });
@@ -197,14 +178,11 @@ const extractLeadEmails = tool({
     limit: z.number().int().min(1).max(100).optional(),
   }),
   execute: async (params) => {
-    const where = {};
-    if (params.platform) where.platform = params.platform.toLowerCase();
-    if (params.q) where.OR = [
-      { title: { contains: params.q, mode: "insensitive" } },
-      { postContent: { contains: params.q, mode: "insensitive" } },
-      { username: { contains: params.q, mode: "insensitive" } },
-    ];
-    const leads = await prisma.lead.findMany({ where, orderBy: { discoveredAt: "desc" }, take: params.limit ?? 100 });
+    const filter = buildLeadFilter(
+      { platform: params.platform && params.platform.toLowerCase(), q: params.q, archived: "all" },
+      { qFields: ["title", "postContent", "username"] }
+    );
+    const leads = await findLeads(filter, { limit: params.limit ?? 100 });
     const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
     const seen = new Set();
     const emails = [];

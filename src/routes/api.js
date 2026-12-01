@@ -1,6 +1,7 @@
 "use strict";
 
 const { prisma } = require("../lib/prisma");
+const { buildLeadFilter, findLeads, countLeads, findLead, getLeadWithHistory, addActivity, ingestLead, updateLead } = require("../db/leads");
 const { normalizeLead } = require("../lib/normalize");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 const { getOpenAI, model } = require("../lib/openai");
@@ -18,49 +19,22 @@ function authorizedIngest(req) {
   return header === secret;
 }
 
-function buildLeadWhere(qp) {
-  let where = {};
-  const platform = (qp.platform || "").trim();
-  const status = (qp.status || "").trim();
-  const archived = qp.archived;
-  if (archived === "true") where.isArchived = true;
-  else if (archived !== "all") where.isArchived = false;
-  const saved = qp.saved;
-  const contacted = qp.contacted;
-  const minScore = parseInt(qp.minScore || "0", 10);
-  const maxScore = parseInt(qp.maxScore || "0", 10);
-  const dateFrom = qp.dateFrom;
-  const dateTo = qp.dateTo;
-  const q = (qp.q || "").trim();
-  if (platform) where.platform = platform;
-  if (status) where.status = status;
-  if (saved === "true") where.isSaved = true;
-  if (saved === "false") where.isSaved = false;
-  if (contacted === "true") where.status = { in: ["contacted", "replied", "interested"] };
-  if (contacted === "false") where.status = { in: ["new", "saved"] };
-  if (minScore) where.leadScore = { ...(where.leadScore || {}), gte: minScore };
-  if (maxScore) where.leadScore = { ...(where.leadScore || {}), lte: maxScore };
-  if (dateFrom || dateTo) {
-    where.discoveredAt = {};
-    if (dateFrom) where.discoveredAt.gte = new Date(dateFrom);
-    if (dateTo) where.discoveredAt.lte = new Date(dateTo);
-  }
-  if (q) {
-    where.OR = [
-      { title: { contains: q, mode: "insensitive" } },
-      { postContent: { contains: q, mode: "insensitive" } },
-      { username: { contains: q, mode: "insensitive" } },
-      { name: { contains: q, mode: "insensitive" } },
-      { company: { contains: q, mode: "insensitive" } },
-      { clientLocation: { contains: q, mode: "insensitive" } },
-      { capabilities: { has: q } },
-    ];
-  }
-  const freshness = (qp.freshness || "").trim().toLowerCase();
-  if (freshness === "fresh") where.isHealthy = true;
-  else if (freshness === "aging") where = { AND: [where, { isFresh: true }, { isHealthy: false }] };
-  else if (freshness === "stale") where.isFresh = false;
-  return where;
+// Query-string form of the lead filters -> buildLeadFilter params.
+function leadParamsFromQuery(qp) {
+  const bool = (v) => (v === "true" ? true : v === "false" ? false : undefined);
+  return {
+    platform: (qp.platform || "").trim(),
+    status: (qp.status || "").trim(),
+    archived: qp.archived,
+    saved: bool(qp.saved),
+    contacted: bool(qp.contacted),
+    minScore: parseInt(qp.minScore || "0", 10),
+    maxScore: parseInt(qp.maxScore || "0", 10),
+    dateFrom: qp.dateFrom,
+    dateTo: qp.dateTo,
+    q: (qp.q || "").trim(),
+    freshness: qp.freshness,
+  };
 }
 
 function register(app) {
@@ -98,23 +72,8 @@ function register(app) {
       try { normalized = normalizeLead(raw); } catch (err) { result.failed++; result.errors.push(String(err && err.message ? err.message : err).slice(0, 300)); continue; }
       if (!normalized.postUrl) { result.skipped++; continue; }
       try {
-        const existing = await prisma.lead.findUnique({ where: { postUrl: normalized.postUrl } });
-        await prisma.lead.upsert({
-          where: { postUrl: normalized.postUrl },
-          create: { ...normalized, discoveredAt: normalized.discoveredAt || new Date(), updatedAt: new Date() },
-          update: {
-            ...normalized,
-            status: existing ? existing.status : normalized.status,
-            isSaved: existing ? existing.isSaved : normalized.isSaved,
-            isArchived: existing ? existing.isArchived : normalized.isArchived,
-            updatedAt: new Date(),
-          },
-        });
-        if (existing) result.updated++; else {
-          result.inserted++;
-          const lead = await prisma.lead.findUnique({ where: { postUrl: normalized.postUrl } });
-          if (lead) await prisma.leadActivity.create({ data: { leadId: lead.id, activityType: "discovered", description: `Discovered from ${normalized.platform}${normalized.source ? ` (${normalized.source})` : ""}` } });
-        }
+        const { inserted } = await ingestLead(normalized);
+        if (inserted) result.inserted++; else result.updated++;
       } catch (err) {
         result.failed++;
         result.errors.push(String(err && err.message ? err.message : err).slice(0, 300));
@@ -130,14 +89,14 @@ function register(app) {
       const page = Math.max(1, parseInt(qp.page || "1", 10));
       const pageSize = Math.min(100, Math.max(1, parseInt(qp.pageSize || "24", 10)));
       const sort = qp.sort || "discoveredAt:desc";
-      const where = buildLeadWhere(qp);
+      const filter = buildLeadFilter(leadParamsFromQuery(qp));
       const [sortField, sortDir] = String(sort).split(":");
       const allowed = ["discoveredAt", "postedAt", "leadScore", "createdAt", "updatedAt", "title"];
       const field = allowed.includes(sortField) ? sortField : "discoveredAt";
-      const orderBy = {}; orderBy[field] = sortDir === "asc" ? "asc" : "desc";
+      const sortSpec = { [field]: sortDir === "asc" ? 1 : -1 };
       const [found, total] = await Promise.all([
-        prisma.lead.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
-        prisma.lead.count({ where }),
+        findLeads(filter, { sort: sortSpec, skip: (page - 1) * pageSize, limit: pageSize }),
+        countLeads(filter),
       ]);
       const items = found.map((l) => {
         const f = freshnessFor(l, Date.now());
@@ -150,7 +109,7 @@ function register(app) {
   });
 
   app.get("/api/leads/:id", async (req, res) => {
-    const lead = await prisma.lead.findUnique({ where: { id: req.params.id }, include: { activities: { orderBy: { createdAt: "desc" } }, outreach: { orderBy: { createdAt: "desc" } } } });
+    const lead = await getLeadWithHistory({ id: req.params.id });
     if (!lead) return res.status(404).json({ ok: false, error: "not found" });
     res.json({ ok: true, lead });
   });
@@ -162,14 +121,10 @@ function register(app) {
     if (typeof body.status === "string") data.status = body.status;
     if (typeof body.isSaved === "boolean") data.isSaved = body.isSaved;
     if (typeof body.isArchived === "boolean") data.isArchived = body.isArchived;
-    if (typeof body.notes === "string" && body.notes.trim()) {
-      await prisma.leadActivity.create({ data: { leadId: id, activityType: "note", description: body.notes.trim() } });
-    }
-    if (Object.keys(data).length > 0) {
-      await prisma.lead.update({ where: { id }, data });
-      if (data.status) await prisma.leadActivity.create({ data: { leadId: id, activityType: "status_change", description: `Status changed to ${data.status}` } });
-    }
-    const lead = await prisma.lead.findUnique({ where: { id }, include: { activities: { orderBy: { createdAt: "desc" } }, outreach: { orderBy: { createdAt: "desc" } } } });
+    if (!(await findLead(id))) return res.status(404).json({ ok: false, error: "not found" });
+    if (typeof body.notes === "string" && body.notes.trim()) await addActivity(id, "note", body.notes.trim());
+    if (Object.keys(data).length > 0) await updateLead(id, data);
+    const lead = await getLeadWithHistory({ id });
     res.json({ ok: true, lead });
   });
 
