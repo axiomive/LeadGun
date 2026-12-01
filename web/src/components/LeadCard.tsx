@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { Lead } from "@prisma/client";
+import type { Lead, LeadPatch } from "@/types";
 import Icon from "./Icon";
 import { Badge, FreshnessBadge, IconButton, ScoreRing, StatusBadge, platformMeta } from "./ui";
-import type { LeadPatch } from "@/types";
 
 export default function LeadCard({
   lead,

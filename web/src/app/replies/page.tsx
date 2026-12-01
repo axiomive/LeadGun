@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import type { Lead } from "@prisma/client";
+import type { Lead, Metrics } from "@/types";
 import Icon from "@/components/Icon";
 import {
   Badge,
@@ -15,7 +15,6 @@ import {
   StatusBadge,
   platformMeta,
 } from "@/components/ui";
-import type { Metrics } from "@/types";
 
 const base = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
 
