@@ -108,7 +108,66 @@ async function updateLead(id, patch) {
   return toApi(lead);
 }
 
+/** Activity feed, newest first; withLead attaches { platform, username, title } like the old Prisma include. */
+async function listActivity({ leadId, limit = 0, withLead = false } = {}) {
+  const pipeline = [{ $match: leadId ? { leadId } : {} }, { $sort: { createdAt: -1 } }];
+  if (limit) pipeline.push({ $limit: limit });
+  if (withLead) {
+    pipeline.push(
+      { $lookup: { from: "leads", localField: "leadId", foreignField: "_id", as: "lead", pipeline: [{ $project: { _id: 0, platform: 1, username: 1, title: 1 } }] } },
+      { $set: { lead: { $first: "$lead" } } }
+    );
+  }
+  return toApi(await leadActivities().aggregate(pipeline).toArray());
+}
+
+async function addOutreach({ leadId, platform, messageContent, direction = "outbound", status = "draft", sentAt = null, repliedAt = null }) {
+  const doc = { _id: newId(), leadId, platform, messageContent, direction, status, sentAt, repliedAt, createdAt: new Date() };
+  await outreach().insertOne(doc);
+  return toApi(doc);
+}
+
+async function listOutreach(leadId) {
+  return toApi(await outreach().find({ leadId }).sort({ createdAt: -1 }).toArray());
+}
+
+/** Store an AI reply as an outreach draft and log it. */
+async function addDraft(lead, draft) {
+  const item = await addOutreach({ leadId: lead.id, platform: lead.platform, messageContent: draft });
+  await addActivity(lead.id, "draft", "AI reply draft generated");
+  return item;
+}
+
+async function countBy(field) {
+  const rows = await leads().aggregate([{ $group: { _id: `$${field}`, count: { $sum: 1 } } }]).toArray();
+  return rows.map((r) => ({ [field]: r._id, count: r.count }));
+}
+
+async function getLeadStats() {
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const [total, today, week, uncontacted, saved, replied, interested, outreachCount, byPlatform, byStatus] = await Promise.all([
+    countLeads(),
+    countLeads({ discoveredAt: { $gte: startToday } }),
+    countLeads({ discoveredAt: { $gte: weekAgo } }),
+    countLeads({ status: { $in: ["new", "saved"] } }),
+    countLeads({ isSaved: true }),
+    countLeads({ status: "replied" }),
+    countLeads({ status: "interested" }),
+    outreach().countDocuments(),
+    countBy("platform"),
+    countBy("status"),
+  ]);
+  return { total, today, week, uncontacted, saved, replied, interested, outreachCount, byPlatform, byStatus };
+}
+
 module.exports = {
+  listActivity,
+  addOutreach,
+  listOutreach,
+  addDraft,
+  getLeadStats,
   buildLeadFilter,
   findLeads,
   countLeads,

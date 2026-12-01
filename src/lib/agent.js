@@ -5,7 +5,7 @@ const { spawn } = require("child_process");
 const { Agent, tool, run } = require("@openai/agents");
 const { z } = require("zod");
 const { prisma } = require("./prisma");
-const { buildLeadFilter, findLeads, getLeadWithHistory, addActivity, updateLead } = require("../db/leads");
+const { buildLeadFilter, findLeads, getLeadWithHistory, addActivity, updateLead, findLead, addDraft, listOutreach, listActivity, getLeadStats } = require("../db/leads");
 const { getOpenAI, model } = require("./openai");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
 
@@ -72,21 +72,8 @@ const getLeadStatistics = tool({
   description: "Return aggregate lead metrics from PostgreSQL.",
   parameters: z.object({}),
   execute: async () => {
-    const now = new Date();
-    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const [total, today, week, uncontacted, saved, interested, replied] = await Promise.all([
-      prisma.lead.count(),
-      prisma.lead.count({ where: { discoveredAt: { gte: startToday } } }),
-      prisma.lead.count({ where: { discoveredAt: { gte: weekAgo } } }),
-      prisma.lead.count({ where: { status: { in: ["new", "saved"] } } }),
-      prisma.lead.count({ where: { isSaved: true } }),
-      prisma.lead.count({ where: { status: "interested" } }),
-      prisma.lead.count({ where: { status: "replied" } }),
-    ]);
-    const byPlatform = await prisma.lead.groupBy({ by: ["platform"], _count: { _all: true } });
-    const byStatus = await prisma.lead.groupBy({ by: ["status"], _count: { _all: true } });
-    return JSON.stringify({ total, today, week, uncontacted, saved, interested, replied, byPlatform: byPlatform.map((r) => ({ platform: r.platform, count: r._count._all })), byStatus: byStatus.map((r) => ({ status: r.status, count: r._count._all })) });
+    const { total, today, week, uncontacted, saved, interested, replied, byPlatform, byStatus } = await getLeadStats();
+    return JSON.stringify({ total, today, week, uncontacted, saved, interested, replied, byPlatform, byStatus });
   },
 });
 
@@ -129,7 +116,7 @@ const draftLeadReply = tool({
   description: "Generate a personalized outreach reply for a lead and store as a draft (not sent).",
   parameters: z.object({ leadId: z.string(), tone: z.string().optional() }),
   execute: async ({ leadId, tone }) => {
-    const lead = await prisma.lead.findUnique({ where: { id: leadId } });
+    const lead = await findLead(leadId);
     if (!lead) return JSON.stringify({ error: "lead not found" });
     const resp = await getOpenAI().chat.completions.create({
       model,
@@ -138,8 +125,7 @@ const draftLeadReply = tool({
       max_tokens: 400,
     });
     const draft = resp.choices[0]?.message?.content?.trim() || "";
-    const outreach = await prisma.outreach.create({ data: { leadId, platform: lead.platform, messageContent: draft, direction: "outbound", status: "draft" } });
-    await prisma.leadActivity.create({ data: { leadId, activityType: "draft", description: "AI reply draft generated" } });
+    const outreach = await addDraft(lead, draft);
     return JSON.stringify({ ok: true, draft, outreachId: outreach.id });
   },
 });
@@ -163,8 +149,7 @@ const getOutreachHistory = tool({
   description: "Get outreach messages and status history for a lead.",
   parameters: z.object({ leadId: z.string() }),
   execute: async ({ leadId }) => {
-    const items = await prisma.outreach.findMany({ where: { leadId }, orderBy: { createdAt: "desc" } });
-    const acts = await prisma.leadActivity.findMany({ where: { leadId }, orderBy: { createdAt: "desc" }, take: 30 });
+    const [items, acts] = await Promise.all([listOutreach(leadId), listActivity({ leadId, limit: 30 })]);
     return JSON.stringify({ outreach: items, activity: acts });
   },
 });
