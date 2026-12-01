@@ -4,7 +4,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 const { Agent, tool, run } = require("@openai/agents");
 const { z } = require("zod");
-const { prisma } = require("./prisma");
+const { createJob, updateJob: saveJob } = require("../db/scrapeJobs");
 const { buildLeadFilter, findLeads, getLeadWithHistory, addActivity, updateLead, findLead, addDraft, listOutreach, listActivity, getLeadStats } = require("../db/leads");
 const { getOpenAI, model } = require("./openai");
 const { rewriteSearchKeywords } = require("../services/queryRewriter");
@@ -214,14 +214,7 @@ const runScrapeJobTool = tool({
       const startedAt = new Date();
       let jobId = null;
       try {
-        const job = await prisma.scrapeJob.create({
-          data: {
-            conversationId,
-            status: "started",
-            sources,
-            keywords,
-          },
-        });
+        const job = await createJob({ conversationId, sources, keywords });
         jobId = job.id;
       } catch (err) {
         console.error("Could not create scrape job:", err.message);
@@ -230,7 +223,7 @@ const runScrapeJobTool = tool({
 
       async function updateJob(status, patch = {}) {
         try {
-          await prisma.scrapeJob.update({ where: { id: jobId }, data: { status, ...patch } });
+          await saveJob(jobId, { status, ...patch });
         } catch (err) {
           console.error(`Could not update scrape job ${jobId} to ${status}:`, err.message);
         }
@@ -284,13 +277,9 @@ const runScrapeJobTool = tool({
         let leads = [];
         if (succeeded) {
           try {
-            const where = { createdAt: { gte: startedAt } };
-            if (sources.length === 1) where.platform = sources[0];
-            leads = await prisma.lead.findMany({
-              where,
-              orderBy: { createdAt: "desc" },
-              take: 30,
-            });
+            const filter = { createdAt: { $gte: startedAt } };
+            if (sources.length === 1) filter.platform = sources[0];
+            leads = await findLeads(filter, { sort: { createdAt: -1 }, limit: 30 });
           } catch (err) {
             console.error("Could not load scrape job leads:", err.message);
           }

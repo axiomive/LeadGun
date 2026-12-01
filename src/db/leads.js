@@ -57,9 +57,11 @@ async function findLeads(filter, { sort = { discoveredAt: -1 }, skip = 0, limit 
 
 const countLeads = (filter = {}) => leads().countDocuments(filter);
 
+/** Leads in the order of `ids`; missing ids are dropped. */
 async function findLeadsByIds(ids) {
   if (!Array.isArray(ids) || ids.length === 0) return [];
-  return findLeads({ _id: { $in: ids } }, { sort: {} });
+  const byId = new Map((await findLeads({ _id: { $in: ids } }, { sort: {} })).map((l) => [l.id, l]));
+  return ids.map((id) => byId.get(id)).filter(Boolean);
 }
 
 async function findLead(id) {
