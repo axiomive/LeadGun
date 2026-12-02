@@ -128,7 +128,7 @@ const draftLeadReply = tool({
       model,
       messages: [{ role: "user", content: `Draft a concise, personalized, professional reply to this potential client lead. Tone: ${tone || "professional and helpful"}.\n\nPlatform: ${lead.platform}\nName/Username: ${lead.username ?? lead.name}\nTitle: ${lead.title}\nPost: ${lead.postContent}\nCapabilities matched: ${(lead.capabilities || []).join(", ")}\nBudget signals: ${lead.budget || "none"}\n\nReturn only the draft message body.` }],
       temperature: 0.7,
-      max_tokens: 400,
+      max_tokens: 2000,
     });
     const draft = resp.choices[0]?.message?.content?.trim() || "";
     const outreach = await addDraft(lead, draft);
