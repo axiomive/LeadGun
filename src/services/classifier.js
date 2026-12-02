@@ -107,7 +107,7 @@ async function classifyWithLLM(post) {
       body: JSON.stringify({
         model,
         temperature: 0,
-        max_tokens: 150,
+        max_tokens: 2000,
         messages: [{ role: "user", content: buildPrompt(post) }],
       }),
     });

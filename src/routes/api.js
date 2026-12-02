@@ -184,7 +184,7 @@ function register(expressApp) {
     const resp = await getOpenAI().chat.completions.create({
       model,
       messages: [{ role: "user", content: `Draft a personalized professional reply to this lead. Lead: ${lead.platform} ${lead.username}. Title: ${lead.title}. Post: ${(lead.postContent || "").slice(0, 800)}. Capabilities: ${(lead.capabilities || []).join(", ")}. Return only draft message.` }],
-      max_tokens: 400,
+      max_tokens: 2000,
     });
     const draft = resp.choices[0]?.message?.content?.trim() || "";
     await addDraft(lead, draft);
